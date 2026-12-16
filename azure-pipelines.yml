@@ -17,6 +17,7 @@ variables:
   buildContext: '$(Build.SourcesDirectory)'
   tag: '$(Build.BuildId)'
 
+
 stages:
   - stage: buildstage
     displayName: Docker Build Stage
@@ -26,11 +27,52 @@ stages:
         displayName: Docker Build Job
 
         steps:
-           - task: Docker@2
-             inputs:
-               containerRegistry: 'anand-svc'
-               repository: 'anand-image'
-               command: 'buildAndPush'
-               Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
-               buildContext: '$(Build.SourcesDirectory)'
+          - task: Docker@2
+            inputs:
+              containerRegistry: 'anand-svc'
+              repository: 'anand-image'
+              command: 'buildAndPush'
+              Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
+              buildContext: '$(Build.SourcesDirectory)'
+              tags: |
+                latest
+                $(Build.BuildId)
+
+  - stage: deploymentstage
+    displayName: AKS Deployment Stage
+    dependsOn: buildstage
+
+    jobs:
+      - deployment: deploymentjob
+        displayName: AKS Deployment Job
+        environment: anand-environment
+
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+
+                 - task: KubernetesManifest@1
+                   inputs:
+                     action: 'deploy'
+                     connectionType: 'azureResourceManager'
+                     azureSubscriptionConnection: 'Azure subscription 1(61d00a3e-7999-47d5-98cf-1ad357a75f2e)'
+                     azureResourceGroup: 'anand-rs'
+                     kubernetesCluster: 'anand-aks'
+                     namespace: 'anandns'
+                     manifests: |
+                      $(Build.SourcesDirectory)/deploy.yaml 
+                      $(Build.SourcesDirectory)/namespace.yaml
+                      $(Build.SourcesDirectory)/cluster.yaml
+                      $(Build.SourcesDirectory)/lb.yaml
+
+
+
+
+                  
+                 
+
+            
            
+
+
