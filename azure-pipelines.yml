@@ -1,0 +1,44 @@
+# Starter pipeline
+# Start with a minimal pipeline that you can customize to build and deploy your code.
+# Add steps that build, run tests, deploy, and more:
+# https://aka.ms/yaml
+
+trigger:
+- main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'f8609f26-2fa0-4a4d-a8fa-d388ab30df5c'
+  containerRegistry: 'anandacr01.azurecr.io'
+  repository: 'anand-image'
+  dockerfilepath: '$(Build.SourcesDirectory)/Dockerfile'
+  buildContext: '$(Build.SourcesDirectory)'
+  tag: '$(Build.BuildId)'
+
+stages:
+  - stage: buildstage
+    displayName: Docker Build Stage
+
+    jobs:
+      - job: buildjob
+        displayName: Docker Build Job
+
+        steps:
+           - task: Docker@2
+             inputs:
+               containerRegistry: 'anand-svc'
+               repository: 'anand-image'
+               command: 'buildAndPush'
+               Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
+               buildContext: '$(Build.SourcesDirectory)'
+  - stage: buildstage
+    displayName: Docker Build Stage
+
+    jobs:
+      - job: buildjob
+        displayName: Docker Build Job
+
+        steps:
+           
