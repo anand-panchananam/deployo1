@@ -33,12 +33,3 @@ stages:
                command: 'buildAndPush'
                Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
                buildContext: '$(Build.SourcesDirectory)'
-  - stage: buildstage
-    displayName: Docker Build Stage
-
-    jobs:
-      - job: buildjob
-        displayName: Docker Build Job
-
-        steps:
-           
