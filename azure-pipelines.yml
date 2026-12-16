@@ -1,24 +1,24 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
+
+# Starter Pipeline
 
 trigger:
-- main
+  - main
 
 pool:
   name: anand-agent
 
 variables:
-  dockerRegistryServiceConnection: 'f8609f26-2fa0-4a4d-a8fa-d388ab30df5c'
+  dockerRegistryServiceConnection: 'anand-svc'
   containerRegistry: 'anandacr01.azurecr.io'
   repository: 'anand-image'
   dockerfilepath: '$(Build.SourcesDirectory)/Dockerfile'
   buildContext: '$(Build.SourcesDirectory)'
   tag: '$(Build.BuildId)'
 
-
 stages:
+
+  # ---------------- BUILD STAGE ----------------
+
   - stage: buildstage
     displayName: Docker Build Stage
 
@@ -28,15 +28,18 @@ stages:
 
         steps:
           - task: Docker@2
+            displayName: Build and Push Docker Image
             inputs:
-              containerRegistry: 'anand-svc'
-              repository: 'anand-image'
+              containerRegistry: '$(dockerRegistryServiceConnection)'
+              repository: '$(repository)'
               command: 'buildAndPush'
-              Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
-              buildContext: '$(Build.SourcesDirectory)'
+              Dockerfile: '$(dockerfilepath)'
+              buildContext: '$(buildContext)'
               tags: |
                 latest
-                $(Build.BuildId)
+                $(tag)
+
+  # ---------------- DEPLOYMENT STAGE ----------------
 
   - stage: deploymentstage
     displayName: AKS Deployment Stage
@@ -52,46 +55,68 @@ stages:
             deploy:
               steps:
 
-                 - task: KubernetesManifest@1
-                   inputs:
-                     action: 'deploy'
-                     connectionType: 'azureResourceManager'
-                     azureSubscriptionConnection: 'Azure subscription 1(61d00a3e-7999-47d5-98cf-1ad357a75f2e)'
-                     azureResourceGroup: 'anand-rs'
-                     kubernetesCluster: 'anand-aks'
-                     namespace: 'anandns'
-                     manifests: |
-                      $(Build.SourcesDirectory)/deploy.yaml 
+                # Install Helm
+
+                - task: HelmInstaller@1
+                  displayName: Install Helm
+                  inputs:
+                    helmVersionToInstall: '3.16.4'
+
+                # Deploy Kubernetes Manifests
+
+                - task: KubernetesManifest@1
+                  displayName: Deploy Application to AKS
+                  inputs:
+                    action: 'deploy'
+                    connectionType: 'azureResourceManager'
+                    azureSubscriptionConnection: 'Azure subscription 1(61d00a3e-7999-47d5-98cf-1ad357a75f2e)'
+                    azureResourceGroup: 'anand-rs'
+                    kubernetesCluster: 'anand-aks'
+                    namespace: 'anandns'
+                    manifests: |
                       $(Build.SourcesDirectory)/namespace.yaml
+                      $(Build.SourcesDirectory)/deploy.yaml
                       $(Build.SourcesDirectory)/cluster.yaml
-                      $(Build.SourcesDirectory)/lb.yaml
 
+                # Install NGINX Ingress Controller
 
+                - task: AzureCLI@3
+                  displayName: Install NGINX Ingress Controller
+                  inputs:
+                    azureSubscription: 'anand-svc02'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
 
+                      echo "Getting AKS credentials..."
 
-                 - task: HelmInstaller@1
-                   inputs:
-                     helmVersionToInstall: '3.16.4'
-                 
+                      az aks get-credentials \
+                        --resource-group anand-rs \
+                        --name anand-aks \
+                        --overwrite-existing
 
-                 - task: AzureCLI@3
-                   inputs:
-                     connectionType: 'azureRM'
-                     azureSubscription: 'anand-svc02'
-                     scriptType: 'bash'
-                     scriptLocation: 'inlineScript'
-                     inlineScript: |
-                       helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-                                     helm repo update
-                       
-                                     Write-Host "Installing NGINX Ingress Controller..."
-                       
-                                     helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx `
-                                       --namespace ingress-nginx `
-                                       --create-namespace `
-                                       --set controller.replicaCount=2 `
-                                       --set controller.service.type=LoadBalancer `
-                                       --set controller.nodeSelector."kubernetes\.io/os"=linux
-           
+                      echo "Checking Helm version..."
+                      helm version
 
+                      echo "Adding NGINX Helm repository..."
 
+                      helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+
+                      helm repo update
+
+                      echo "Installing NGINX Ingress Controller..."
+
+                      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+                        --namespace ingress-nginx \
+                        --create-namespace \
+                        --set controller.replicaCount=2 \
+                        --set controller.service.type=LoadBalancer \
+                        --set controller.nodeSelector."kubernetes\.io/os"=linux
+
+                      echo "Checking NGINX pods..."
+
+                      kubectl get pods -n ingress-nginx
+
+                      echo "Checking NGINX services..."
+
+                      kubectl get svc -n ingress-nginx
