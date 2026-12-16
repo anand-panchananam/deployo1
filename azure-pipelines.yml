@@ -7,7 +7,7 @@ trigger:
 - main
 
 pool:
-  vmImage: ubuntu-latest
+  name:anand-lap
 
 variables:
   dockerRegistryServiceConnection: 'f8609f26-2fa0-4a4d-a8fa-d388ab30df5c'
@@ -33,3 +33,4 @@ stages:
                command: 'buildAndPush'
                Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
                buildContext: '$(Build.SourcesDirectory)'
+           
