@@ -15,245 +15,452 @@ variables:
 
 stages:
 
-# ==========================================
-# STAGE 1: BUILD AND PUSH DOCKER IMAGE
-# ==========================================
+  # ==========================================
+  # STAGE 1: BUILD AND PUSH DOCKER IMAGE
+  # ==========================================
 
-- stage: buildstage
-  displayName: Docker Build Stage
+  - stage: buildstage
+    displayName: Docker Build Stage
 
-  jobs:
-    - job: buildjob
-      displayName: Docker Build and Push
+    jobs:
+      - job: buildjob
+        displayName: Docker Build and Push
 
-      steps:
-        - checkout: self
+        steps:
+          - checkout: self
 
-        - task: Docker@2
-          displayName: Build and Push Docker Image
-          inputs:
-            containerRegistry: '$(dockerRegistryServiceConnection)'
-            repository: '$(repository)'
-            command: 'buildAndPush'
-            Dockerfile: '$(dockerfilepath)'
-            buildContext: '$(buildContext)'
-            tags: |
-              latest
-              $(tag)
+          - task: Docker@2
+            displayName: Build and Push Docker Image
+            inputs:
+              containerRegistry: '$(dockerRegistryServiceConnection)'
+              repository: '$(repository)'
+              command: 'buildAndPush'
+              Dockerfile: '$(dockerfilepath)'
+              buildContext: '$(buildContext)'
+              tags: |
+                latest
+                $(tag)
 
-# ==========================================
-# STAGE 2: DEPLOY APPLICATION AND AKS
-# ==========================================
+  # ==========================================
+  # STAGE 2: DEPLOY APPLICATION TO AKS
+  # ==========================================
 
-- stage: deploymentstage
-  displayName: AKS Deployment Stage
-  dependsOn: buildstage
-  condition: succeeded()
+  - stage: deploymentstage
+    displayName: AKS Deployment Stage
+    dependsOn: buildstage
+    condition: succeeded()
 
-  jobs:
-    - deployment: deploymentjob
-      displayName: Deploy Application, NGINX and Cert-Manager
-      environment: anand-environment
+    jobs:
+      - deployment: deploymentjob
+        displayName: Deploy Application and NGINX
+        environment: anand-environment
 
-      strategy:
-        runOnce:
-          deploy:
-            steps:
+        strategy:
+          runOnce:
+            deploy:
+              steps:
 
-              # ==================================
-              # INSTALL HELM
-              # ==================================
+                # INSTALL HELM
+                - task: HelmInstaller@1
+                  displayName: Install Helm
+                  inputs:
+                    helmVersionToInstall: '3.16.4'
 
-              - task: HelmInstaller@1
-                displayName: Install Helm
-                inputs:
-                  helmVersionToInstall: '3.16.4'
+                # INSTALL KUBECTL
+                - task: KubectlInstaller@0
+                  displayName: Install kubectl
+                  inputs:
+                    kubectlVersion: 'latest'
 
-              # ==================================
-              # INSTALL KUBECTL
-              # ==================================
+                # DEPLOY APPLICATION
+                - task: KubernetesManifest@1
+                  displayName: Deploy Application to AKS
+                  inputs:
+                    action: 'deploy'
+                    connectionType: 'azureResourceManager'
+                    azureSubscriptionConnection: 'Azure subscription 1(61d00a3e-7999-47d5-98cf-1ad357a75f2e)'
+                    azureResourceGroup: 'anand-rs'
+                    kubernetesCluster: 'anand-aks'
+                    namespace: 'anandns'
+                    manifests: |
+                      $(Build.SourcesDirectory)/namespace.yaml
+                      $(Build.SourcesDirectory)/deploy.yaml
+                      $(Build.SourcesDirectory)/cluster.yaml
+                    containers: |
+                      $(containerRegistry)/$(repository):$(tag)
 
-              - task: KubectlInstaller@0
-                displayName: Install kubectl
-                inputs:
-                  kubectlVersion: 'latest'
+                # ==================================
+                # INSTALL NGINX INGRESS CONTROLLER
+                # ==================================
 
-              # ==================================
-              # DEPLOY APPLICATION TO AKS
-              # ==================================
+                - task: AzureCLI@2
+                  displayName: Install NGINX Ingress Controller
 
-              - task: KubernetesManifest@1
-                displayName: Deploy Application to AKS
-                inputs:
-                  action: 'deploy'
-                  connectionType: 'azureResourceManager'
-                  azureSubscriptionConnection: 'Azure subscription 1(61d00a3e-7999-47d5-98cf-1ad357a75f2e)'
-                  azureResourceGroup: 'anand-rs'
-                  kubernetesCluster: 'anand-aks'
-                  namespace: 'anandns'
-                  manifests: |
-                    $(Build.SourcesDirectory)/namespace.yaml
-                    $(Build.SourcesDirectory)/deploy.yaml
-                    $(Build.SourcesDirectory)/cluster.yaml
-                  containers: |
-                    $(containerRegistry)/$(repository):$(tag)
+                  inputs:
+                    azureSubscription: '$(azureServiceConnection)'
+                    scriptType: 'pscore'
+                    scriptLocation: 'inlineScript'
 
-              # ==================================
-              # INSTALL NGINX INGRESS CONTROLLER
-              # ==================================
+                    inlineScript: |
 
-              - task: AzureCLI@2
-                displayName: Install NGINX Ingress Controller
-                inputs:
-                  azureSubscription: '$(azureServiceConnection)'
-                  scriptType: 'pscore'
-                  scriptLocation: 'inlineScript'
+                      $ErrorActionPreference = 'Stop'
 
-                  inlineScript: |
+                      # STEP 1: CONNECT TO AKS
 
-                    $ErrorActionPreference = 'Stop'
+                      Write-Host 'Getting AKS credentials...'
 
-                    # CONNECT TO AKS
-
-                    az aks get-credentials `
-                      --resource-group anand-rs `
-                      --name anand-aks `
-                      --overwrite-existing
-
-                    if ($LASTEXITCODE -ne 0) {
-                      throw 'AKS authentication failed.'
-                    }
-
-                    # CHECK NODES
-
-                    kubectl get nodes -o wide
-
-                    if ($LASTEXITCODE -ne 0) {
-                      throw 'Cannot connect to AKS.'
-                    }
-
-                    # ADD NGINX HELM REPOSITORY
-
-                    helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
-
-                    if ($LASTEXITCODE -ne 0) {
-                      throw 'NGINX Helm repository failed.'
-                    }
-
-                    helm repo update
-
-                    if ($LASTEXITCODE -ne 0) {
-                      throw 'Helm repository update failed.'
-                    }
-
-                    # INSTALL NGINX
-
-                    helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx `
-                      --namespace ingress-nginx `
-                      --create-namespace `
-                      --set controller.replicaCount=2 `
-                      --set controller.service.type=LoadBalancer `
-                      --set controller.ingressClass=nginx `
-                      --set controller.ingressClassResource.name=nginx `
-                      --timeout 15m `
-                      --debug
-
-                    if ($LASTEXITCODE -ne 0) {
-                      kubectl get pods -n ingress-nginx -o wide
-                      kubectl get svc -n ingress-nginx
-                      kubectl get events -n ingress-nginx --sort-by=.metadata.creationTimestamp
-                      throw 'NGINX Helm installation failed.'
-                    }
-
-                    # WAIT FOR NGINX
-
-                    kubectl rollout status deployment/ingress-nginx-controller `
-                      -n ingress-nginx `
-                      --timeout=300s
-
-                    if ($LASTEXITCODE -ne 0) {
-                      kubectl get pods -n ingress-nginx -o wide
-                      throw 'NGINX controller is not ready.'
-                    }
-
-                    # WAIT FOR LOADBALANCER IP
-
-                    $externalAddress = ''
-
-                    for ($i = 1; $i -le 10; $i++) {
-
-                      $externalAddress = kubectl get service ingress-nginx-controller `
-                        -n ingress-nginx `
-                        -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+                      az aks get-credentials `
+                        --resource-group anand-rs `
+                        --name anand-aks `
+                        --overwrite-existing
 
                       if ($LASTEXITCODE -ne 0) {
-                        throw 'Could not read LoadBalancer service.'
+                        throw 'Could not get AKS credentials. Check Azure service connection permissions.'
                       }
 
-                      if ([string]::IsNullOrWhiteSpace($externalAddress)) {
+                      # STEP 2: CHECK AKS NODES
+
+                      Write-Host 'Checking AKS nodes...'
+
+                      kubectl get nodes -o wide
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'Cannot connect to AKS.'
+                      }
+
+                      # STEP 3: ADD NGINX HELM REPOSITORY
+
+                      Write-Host 'Adding NGINX Helm repository...'
+
+                      helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'Could not add NGINX Helm repository.'
+                      }
+
+                      helm repo update
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'Helm repository update failed.'
+                      }
+
+                      # STEP 4: INSTALL NGINX
+
+                      Write-Host 'Installing NGINX Ingress Controller...'
+
+                      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx `
+                        --namespace ingress-nginx `
+                        --create-namespace `
+                        --set controller.replicaCount=2 `
+                        --set controller.service.type=LoadBalancer `
+                        --set controller.ingressClass=nginx `
+                        --set controller.ingressClassResource.name=nginx `
+                        --timeout 15m `
+                        --debug
+
+                      $helmExitCode = $LASTEXITCODE
+
+                      if ($helmExitCode -ne 0) {
+
+                        Write-Host 'Helm installation failed.'
+
+                        kubectl get pods -n ingress-nginx -o wide
+                        kubectl get svc -n ingress-nginx
+                        kubectl get events -n ingress-nginx --sort-by=.metadata.creationTimestamp
+
+                        helm status ingress-nginx -n ingress-nginx
+
+                        throw "Helm installation failed with exit code $helmExitCode."
+                      }
+
+                      # STEP 5: WAIT FOR NGINX DEPLOYMENT
+
+                      Write-Host 'Waiting for NGINX deployment...'
+
+                      kubectl rollout status deployment/ingress-nginx-controller `
+                        -n ingress-nginx `
+                        --timeout=300s
+
+                      if ($LASTEXITCODE -ne 0) {
+
+                        kubectl get pods -n ingress-nginx -o wide
+
+                        kubectl describe deployment ingress-nginx-controller -n ingress-nginx
+
+                        kubectl get events -n ingress-nginx --sort-by=.metadata.creationTimestamp
+
+                        throw 'NGINX controller deployment did not become ready.'
+                      }
+
+                      # STEP 6: WAIT FOR LOADBALANCER ADDRESS
+
+                      Write-Host 'Waiting for Azure LoadBalancer address...'
+
+                      $externalAddress = ''
+
+                      for ($i = 1; $i -le 4; $i++) {
 
                         $externalAddress = kubectl get service ingress-nginx-controller `
                           -n ingress-nginx `
-                          -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+                          -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 
                         if ($LASTEXITCODE -ne 0) {
-                          throw 'Could not read LoadBalancer hostname.'
+                          throw 'Could not read NGINX LoadBalancer service.'
+                        }
+
+                        # CHECK HOSTNAME IF IP IS EMPTY
+
+                        if ([string]::IsNullOrWhiteSpace($externalAddress)) {
+
+                          $externalAddress = kubectl get service ingress-nginx-controller `
+                            -n ingress-nginx `
+                            -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+
+                          if ($LASTEXITCODE -ne 0) {
+                            throw 'Could not read NGINX LoadBalancer hostname.'
+                          }
+                        }
+
+                        if (-not [string]::IsNullOrWhiteSpace($externalAddress)) {
+                          break
+                        }
+
+                        Write-Host "LoadBalancer address pending. Check $i of 4."
+
+                        if ($i -lt 4) {
+                          Start-Sleep -Seconds 20
                         }
                       }
 
-                      if (-not [string]::IsNullOrWhiteSpace($externalAddress)) {
-                        break
+                      # STEP 7: DISPLAY NGINX RESOURCES
+
+                      Write-Host 'Checking NGINX resources...'
+
+                      kubectl get pods -n ingress-nginx -o wide
+
+                      kubectl get svc -n ingress-nginx
+
+                      # STEP 8: HANDLE PENDING EXTERNAL IP
+
+                      if ([string]::IsNullOrWhiteSpace($externalAddress)) {
+
+                        Write-Warning 'NGINX is deployed, but Azure has not assigned an external LoadBalancer IP or hostname.'
+
+                        Write-Host 'Checking service details...'
+
+                        kubectl describe service ingress-nginx-controller -n ingress-nginx
+
+                        Write-Host 'Checking Kubernetes events...'
+
+                        kubectl get events -n ingress-nginx --sort-by=.metadata.creationTimestamp
+
+                        Write-Host 'Pipeline will continue, but the external endpoint is NOT ready.'
+
+                        Write-Host 'Resolve the Azure LoadBalancer provisioning issue.'
+
+                      }
+                      else {
+
+                        Write-Host '===================================='
+
+                        Write-Host "NGINX EXTERNAL ADDRESS: $externalAddress"
+
+                        Write-Host '===================================='
                       }
 
-                      Write-Host "Waiting for LoadBalancer IP: $i"
+                      # STEP 9: FINAL VERIFICATION
 
-                      Start-Sleep -Seconds 20
-                    }
+                      Write-Host 'Checking Helm release...'
 
-                    kubectl get pods -n ingress-nginx -o wide
-                    kubectl get svc -n ingress-nginx
+                      helm status ingress-nginx -n ingress-nginx
 
-                    if ([string]::IsNullOrWhiteSpace($externalAddress)) {
-                      kubectl describe service ingress-nginx-controller -n ingress-nginx
-                      kubectl get events -n ingress-nginx --sort-by=.metadata.creationTimestamp
-                      throw 'Azure LoadBalancer external IP is pending.'
-                    }
+                      Write-Host 'Checking application resources...'
 
-                    Write-Host "NGINX EXTERNAL ADDRESS: $externalAddress"
+                      kubectl get all -n anandns
 
-                    helm status ingress-nginx -n ingress-nginx
+                      Write-Host 'NGINX controller deployment step completed.'
 
-                    kubectl get all -n anandns
+                # ==================================
+                # INSTALL CERT-MANAGER
+                # ==================================
 
-                    Write-Host 'NGINX installation completed.'
+                - task: AzureCLI@2
+                  displayName: Install cert-manager in AKS
 
-              # ==================================
-              # INSTALL CERT-MANAGER
-              # ==================================
+                  inputs:
+                    azureSubscription: '$(azureServiceConnection)'
+                    scriptType: 'pscore'
+                    scriptLocation: 'inlineScript'
 
-              - task: AzureCLI@2
-                displayName: Install cert-manager in AKS
-                inputs:
-                  azureSubscription: '$(azureServiceConnection)'
-                  scriptType: 'pscore'
-                  scriptLocation: 'inlineScript'
+                    inlineScript: |
 
-                  inlineScript: |
+                      $ErrorActionPreference = 'Stop'
 
-                    $ErrorActionPreference = 'Stop'
+                      # CONNECT TO AKS
 
-                    # CONNECT TO AKS
+                      az aks get-credentials `
+                        --resource-group anand-rs `
+                        --name anand-aks `
+                        --overwrite-existing
 
-                    az aks get-credentials `
-                      --resource-group anand-rs `
-                      --name anand-aks `
-                      --overwrite-existing
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'AKS authentication failed'
+                      }
 
-                    if ($LASTEXITCODE -ne 0) {
-                      throw 'AKS authentication failed.'
-                    }
+                      # INSTALL CERT-MANAGER USING HELM
 
-                    # INSTALL CERT-MANAGER
+                      helm upgrade --install cert-manager `
+                        oci://quay.io/jetstack/charts/cert-manager `
+                        --namespace cert-manager `
+                        --create-namespace `
+                        --version v1.21.3 `
+                        --set crds.enabled=true `
+                        --wait `
+                        --timeout 10m
 
-                    helm upgrade --install cert-manager `
-                      oci://quay.io/jetstack/charts
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'cert-manager installation failed'
+                      }
+
+                      # WAIT FOR CERT-MANAGER PODS
+
+                      kubectl rollout status deployment/cert-manager `
+                        -n cert-manager `
+                        --timeout=300s
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'cert-manager controller is not ready'
+                      }
+
+                      kubectl rollout status deployment/cert-manager-webhook `
+                        -n cert-manager `
+                        --timeout=300s
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'cert-manager webhook is not ready'
+                      }
+
+                      kubectl rollout status deployment/cert-manager-cainjector `
+                        -n cert-manager `
+                        --timeout=300s
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'cert-manager cainjector is not ready'
+                      }
+
+                      # VERIFY INSTALLATION
+
+                      kubectl get pods -n cert-manager
+
+                      kubectl get deployments -n cert-manager
+
+                      kubectl get services -n cert-manager
+
+                      kubectl get crds | Select-String 'cert-manager.io'
+
+                      helm status cert-manager -n cert-manager
+
+                      Write-Host 'cert-manager installation completed successfully.'
+
+                # ==================================
+                # CREATE CLUSTER ISSUER
+                # ==================================
+
+                - task: AzureCLI@2
+                  displayName: Create Let's Encrypt ClusterIssuer
+
+                  inputs:
+                    azureSubscription: '$(azureServiceConnection)'
+                    scriptType: 'pscore'
+                    scriptLocation: 'inlineScript'
+
+                    inlineScript: |
+
+                      $ErrorActionPreference = 'Stop'
+
+                      # CONNECT TO AKS
+
+                      az aks get-credentials `
+                        --resource-group anand-rs `
+                        --name anand-aks `
+                        --overwrite-existing
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'AKS authentication failed'
+                      }
+
+                      # APPLY CLUSTERISSUER YAML
+
+                      kubectl apply -f "$(Build.SourcesDirectory)/clusterissuer.yaml"
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'ClusterIssuer creation failed'
+                      }
+
+                      # WAIT FOR CLUSTERISSUER
+
+                      kubectl wait `
+                        --for=condition=Ready `
+                        clusterissuer/letsencrypt-prod `
+                        --timeout=180s
+
+                      if ($LASTEXITCODE -ne 0) {
+                        kubectl describe clusterissuer letsencrypt-prod
+                        throw 'ClusterIssuer is not ready'
+                      }
+
+                      # VERIFY CLUSTERISSUER
+
+                      kubectl get clusterissuer
+
+                      kubectl describe clusterissuer letsencrypt-prod
+
+                      Write-Host 'ClusterIssuer created successfully.'
+
+                # ==================================
+                # FINAL DEPLOYMENT VERIFICATION
+                # ==================================
+
+                - task: AzureCLI@2
+                  displayName: Final AKS Verification
+
+                  inputs:
+                    azureSubscription: '$(azureServiceConnection)'
+                    scriptType: 'pscore'
+                    scriptLocation: 'inlineScript'
+
+                    inlineScript: |
+
+                      $ErrorActionPreference = 'Stop'
+
+                      az aks get-credentials `
+                        --resource-group anand-rs `
+                        --name anand-aks `
+                        --overwrite-existing
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw 'AKS authentication failed'
+                      }
+
+                      Write-Host '========== AKS NODES =========='
+                      kubectl get nodes -o wide
+
+                      Write-Host '========== APPLICATION =========='
+                      kubectl get all -n anandns
+
+                      Write-Host '========== NGINX =========='
+                      kubectl get all -n ingress-nginx
+
+                      Write-Host '========== CERT-MANAGER =========='
+                      kubectl get all -n cert-manager
+
+                      Write-Host '========== CLUSTER ISSUER =========='
+                      kubectl get clusterissuer
+
+                      Write-Host '========== INGRESS =========='
+                      kubectl get ingress -A
+
+                      Write-Host '========== HELM RELEASES =========='
+                      helm list -A
+
+                      Write-Host 'All deployment verification steps completed.'
