@@ -15,7 +15,9 @@ variables:
 
 stages:
 
-  # ---------------- BUILD STAGE ----------------
+  # ==========================================
+  # BUILD STAGE
+  # ==========================================
 
   - stage: buildstage
     displayName: Docker Build Stage
@@ -25,6 +27,9 @@ stages:
         displayName: Docker Build Job
 
         steps:
+
+          # Build and Push Docker Image
+
           - task: Docker@2
             displayName: Build and Push Docker Image
             inputs:
@@ -37,7 +42,9 @@ stages:
                 latest
                 $(tag)
 
-  # ---------------- DEPLOYMENT STAGE ----------------
+  # ==========================================
+  # DEPLOYMENT STAGE
+  # ==========================================
 
   - stage: deploymentstage
     displayName: AKS Deployment Stage
@@ -53,14 +60,27 @@ stages:
             deploy:
               steps:
 
-                # Step 1: Install Helm
+                # ==================================
+                # STEP 1: INSTALL HELM
+                # ==================================
 
                 - task: HelmInstaller@1
                   displayName: Install Helm
                   inputs:
                     helmVersionToInstall: '3.16.4'
 
-                # Step 2: Deploy Kubernetes Manifests
+                # ==================================
+                # STEP 2: INSTALL KUBECTL
+                # ==================================
+
+                - task: KubectlInstaller@0
+                  displayName: Install kubectl
+                  inputs:
+                    kubectlVersion: 'latest'
+
+                # ==================================
+                # STEP 3: DEPLOY APPLICATION TO AKS
+                # ==================================
 
                 - task: KubernetesManifest@1
                   displayName: Deploy Application to AKS
@@ -76,94 +96,160 @@ stages:
                       $(Build.SourcesDirectory)/deploy.yaml
                       $(Build.SourcesDirectory)/cluster.yaml
 
-                # Step 3: Install NGINX Ingress Controller
+                # ==================================
+                # STEP 4: INSTALL NGINX INGRESS
+                # WINDOWS POWERSHELL CORE
+                # ==================================
 
-                - task: AzureCLI@3
+                - task: AzureCLI@2
                   displayName: Install NGINX Ingress Controller
                   inputs:
                     azureSubscription: 'anand-svc02'
-                    scriptType: 'bash'
+                    scriptType: 'pscore'
                     scriptLocation: 'inlineScript'
                     inlineScript: |
 
-                      set -e
+                      $ErrorActionPreference = "Stop"
 
-                      echo "=================================="
-                      echo "Getting AKS credentials..."
-                      echo "=================================="
+                      Write-Host "===================================="
+                      Write-Host "CONNECTING TO AZURE AKS"
+                      Write-Host "===================================="
 
-                      az aks get-credentials \
-                        --resource-group anand-rs \
-                        --name anand-aks \
+                      az aks get-credentials `
+                        --resource-group anand-rs `
+                        --name anand-aks `
                         --overwrite-existing
 
-                      echo "Checking Kubernetes connection..."
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "AKS authentication failed"
+                      }
+
+                      Write-Host "Checking Kubernetes connection..."
 
                       kubectl get nodes
 
-                      echo "Checking Helm version..."
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "Kubernetes connection failed"
+                      }
+
+                      # ==================================
+                      # STEP 5: CHECK HELM
+                      # ==================================
+
+                      Write-Host "Checking Helm version..."
 
                       helm version
 
-                      echo "=================================="
-                      echo "Adding NGINX Helm repository..."
-                      echo "=================================="
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "Helm is not working"
+                      }
 
-                      helm repo add ingress-nginx \
-                        https://kubernetes.github.io/ingress-nginx \
+                      # ==================================
+                      # STEP 6: ADD NGINX HELM REPOSITORY
+                      # ==================================
+
+                      Write-Host "Adding NGINX Helm repository..."
+
+                      helm repo add ingress-nginx `
+                        https://kubernetes.github.io/ingress-nginx `
                         --force-update
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "Failed to add NGINX Helm repository"
+                      }
 
                       helm repo update
 
-                      echo "=================================="
-                      echo "Installing NGINX Ingress Controller..."
-                      echo "=================================="
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "Failed to update Helm repository"
+                      }
 
-                      helm upgrade --install ingress-nginx \
-                        ingress-nginx/ingress-nginx \
-                        --namespace ingress-nginx \
-                        --create-namespace \
-                        --set controller.replicaCount=2 \
-                        --set controller.service.type=LoadBalancer \
-                        --set controller.ingressClass=nginx \
-                        --set controller.ingressClassResource.name=nginx \
-                        --set controller.nodeSelector."kubernetes\.io/os"=linux \
-                        --wait \
-                        --timeout 10m
+                      # ==================================
+                      # STEP 7: INSTALL NGINX CONTROLLER
+                      # ==================================
 
-                      echo "=================================="
-                      echo "Checking NGINX deployment..."
-                      echo "=================================="
+                      Write-Host "Installing NGINX Ingress Controller..."
 
-                      kubectl rollout status \
-                        deployment/ingress-nginx-controller \
-                        -n ingress-nginx \
+                      $helmArgs = @(
+                        "upgrade",
+                        "--install",
+                        "ingress-nginx",
+                        "ingress-nginx/ingress-nginx",
+                        "--namespace",
+                        "ingress-nginx",
+                        "--create-namespace",
+                        "--set",
+                        "controller.replicaCount=2",
+                        "--set",
+                        "controller.service.type=LoadBalancer",
+                        "--set",
+                        "controller.ingressClass=nginx",
+                        "--set",
+                        "controller.ingressClassResource.name=nginx",
+                        "--set-string",
+                        "controller.nodeSelector.kubernetes\.io/os=linux",
+                        "--wait",
+                        "--timeout",
+                        "10m"
+                      )
+
+                      & helm @helmArgs
+
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "NGINX installation failed"
+                      }
+
+                      # ==================================
+                      # STEP 8: VERIFY DEPLOYMENT
+                      # ==================================
+
+                      Write-Host "Checking NGINX deployment..."
+
+                      kubectl rollout status `
+                        deployment/ingress-nginx-controller `
+                        -n ingress-nginx `
                         --timeout=300s
 
-                      echo "Checking NGINX pods..."
+                      if ($LASTEXITCODE -ne 0) {
+                        throw "NGINX controller deployment is not ready"
+                      }
 
-                      kubectl get pods -n ingress-nginx -o wide
+                      # ==================================
+                      # STEP 9: CHECK PODS
+                      # ==================================
 
-                      echo "Checking NGINX services..."
+                      Write-Host "Checking NGINX pods..."
+
+                      kubectl get pods `
+                        -n ingress-nginx `
+                        -o wide
+
+                      # ==================================
+                      # STEP 10: CHECK SERVICES
+                      # ==================================
+
+                      Write-Host "Checking NGINX services..."
 
                       kubectl get svc -n ingress-nginx
 
-                      echo "=================================="
-                      echo "Checking IngressClass..."
-                      echo "=================================="
+                      # ==================================
+                      # STEP 11: CHECK INGRESS CLASS
+                      # ==================================
+
+                      Write-Host "Checking IngressClass..."
 
                       kubectl get ingressclass
 
-                      echo "=================================="
-                      echo "Getting LoadBalancer External IP..."
-                      echo "=================================="
+                      # ==================================
+                      # STEP 12: GET EXTERNAL IP
+                      # ==================================
 
-                      kubectl get svc ingress-nginx-controller \
-                        -n ingress-nginx \
-                        -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+                      Write-Host "Checking LoadBalancer IP..."
 
-                      echo ""
+                      kubectl get svc ingress-nginx-controller `
+                        -n ingress-nginx `
+                        -o wide
 
-                      echo "=================================="
-                      echo "NGINX INGRESS INSTALLATION SUCCESS!"
-                      echo "=================================="
+                      Write-Host "===================================="
+                      Write-Host "NGINX INGRESS INSTALLATION SUCCESS!"
+                      Write-Host "===================================="
