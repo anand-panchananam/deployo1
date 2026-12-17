@@ -1,6 +1,4 @@
 
-# Starter Pipeline
-
 trigger:
   - main
 
@@ -55,14 +53,14 @@ stages:
             deploy:
               steps:
 
-                # Install Helm
+                # Step 1: Install Helm
 
                 - task: HelmInstaller@1
                   displayName: Install Helm
                   inputs:
                     helmVersionToInstall: '3.16.4'
 
-                # Deploy Kubernetes Manifests
+                # Step 2: Deploy Kubernetes Manifests
 
                 - task: KubernetesManifest@1
                   displayName: Deploy Application to AKS
@@ -78,7 +76,7 @@ stages:
                       $(Build.SourcesDirectory)/deploy.yaml
                       $(Build.SourcesDirectory)/cluster.yaml
 
-                # Install NGINX Ingress Controller
+                # Step 3: Install NGINX Ingress Controller
 
                 - task: AzureCLI@3
                   displayName: Install NGINX Ingress Controller
@@ -88,35 +86,84 @@ stages:
                     scriptLocation: 'inlineScript'
                     inlineScript: |
 
+                      set -e
+
+                      echo "=================================="
                       echo "Getting AKS credentials..."
+                      echo "=================================="
 
                       az aks get-credentials \
                         --resource-group anand-rs \
                         --name anand-aks \
                         --overwrite-existing
 
+                      echo "Checking Kubernetes connection..."
+
+                      kubectl get nodes
+
                       echo "Checking Helm version..."
+
                       helm version
 
+                      echo "=================================="
                       echo "Adding NGINX Helm repository..."
+                      echo "=================================="
 
-                      helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+                      helm repo add ingress-nginx \
+                        https://kubernetes.github.io/ingress-nginx \
+                        --force-update
 
                       helm repo update
 
+                      echo "=================================="
                       echo "Installing NGINX Ingress Controller..."
+                      echo "=================================="
 
-                      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+                      helm upgrade --install ingress-nginx \
+                        ingress-nginx/ingress-nginx \
                         --namespace ingress-nginx \
                         --create-namespace \
                         --set controller.replicaCount=2 \
                         --set controller.service.type=LoadBalancer \
-                        --set controller.nodeSelector."kubernetes\.io/os"=linux
+                        --set controller.ingressClass=nginx \
+                        --set controller.ingressClassResource.name=nginx \
+                        --set controller.nodeSelector."kubernetes\.io/os"=linux \
+                        --wait \
+                        --timeout 10m
+
+                      echo "=================================="
+                      echo "Checking NGINX deployment..."
+                      echo "=================================="
+
+                      kubectl rollout status \
+                        deployment/ingress-nginx-controller \
+                        -n ingress-nginx \
+                        --timeout=300s
 
                       echo "Checking NGINX pods..."
 
-                      kubectl get pods -n ingress-nginx
+                      kubectl get pods -n ingress-nginx -o wide
 
                       echo "Checking NGINX services..."
 
                       kubectl get svc -n ingress-nginx
+
+                      echo "=================================="
+                      echo "Checking IngressClass..."
+                      echo "=================================="
+
+                      kubectl get ingressclass
+
+                      echo "=================================="
+                      echo "Getting LoadBalancer External IP..."
+                      echo "=================================="
+
+                      kubectl get svc ingress-nginx-controller \
+                        -n ingress-nginx \
+                        -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+
+                      echo ""
+
+                      echo "=================================="
+                      echo "NGINX INGRESS INSTALLATION SUCCESS!"
+                      echo "=================================="
