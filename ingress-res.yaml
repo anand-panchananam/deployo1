@@ -1,0 +1,52 @@
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: react-ingress
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+
+# anand domine RULE 1
+
+    - host: anand.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: anand-service #cluster-ip
+                port:
+                  number: 80
+
+# vishnu domine RULE 2
+
+    - host: vishnu.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vishnu-service #cluster-ip
+                port:
+                  number: 80
+
+# raju domine RULE 3
+
+    - host: raju.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: raju-service #cluster-ip
+                port:
+                  number: 80
+              
+
