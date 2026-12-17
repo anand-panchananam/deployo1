@@ -87,7 +87,6 @@ stages:
                       $(Build.SourcesDirectory)/namespace.yaml
                       $(Build.SourcesDirectory)/deploy.yaml
                       $(Build.SourcesDirectory)/cluster.yaml
-                      $(Build.SourcesDirectory)/clusterissuer.yaml
                     containers: |
                       $(containerRegistry)/$(repository):$(tag)
 
@@ -388,7 +387,7 @@ stages:
                         throw 'AKS authentication failed'
                       }
 
-                      # CREATE VALID CLUSTERISSUER YAML
+                      # CREATE CLUSTERISSUER YAML
 
                       $clusterIssuerYaml = @'
                       apiVersion: cert-manager.io/v1
@@ -409,7 +408,7 @@ stages:
 
                       # APPLY CLUSTERISSUER YAML
 
-                      Write-Host 'Applying Let's Encrypt ClusterIssuer...'
+                      Write-Host 'Applying Let''s Encrypt ClusterIssuer...'
 
                       $clusterIssuerYaml | kubectl apply -f -
 
