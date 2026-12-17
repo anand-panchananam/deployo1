@@ -1,3 +1,4 @@
+
 trigger:
   - main
 
@@ -86,6 +87,7 @@ stages:
                       $(Build.SourcesDirectory)/namespace.yaml
                       $(Build.SourcesDirectory)/deploy.yaml
                       $(Build.SourcesDirectory)/cluster.yaml
+                      $(Build.SourcesDirectory)/clusterissuer.yaml
                     containers: |
                       $(containerRegistry)/$(repository):$(tag)
 
@@ -95,7 +97,6 @@ stages:
 
                 - task: AzureCLI@2
                   displayName: Install NGINX Ingress Controller
-
                   inputs:
                     azureSubscription: '$(azureServiceConnection)'
                     scriptType: 'pscore'
@@ -286,7 +287,6 @@ stages:
 
                 - task: AzureCLI@2
                   displayName: Install cert-manager in AKS
-
                   inputs:
                     azureSubscription: '$(azureServiceConnection)'
                     scriptType: 'pscore'
@@ -368,7 +368,6 @@ stages:
 
                 - task: AzureCLI@2
                   displayName: Create Let's Encrypt ClusterIssuer
-
                   inputs:
                     azureSubscription: '$(azureServiceConnection)'
                     scriptType: 'pscore'
@@ -389,9 +388,30 @@ stages:
                         throw 'AKS authentication failed'
                       }
 
+                      # CREATE VALID CLUSTERISSUER YAML
+
+                      $clusterIssuerYaml = @'
+                      apiVersion: cert-manager.io/v1
+                      kind: ClusterIssuer
+                      metadata:
+                        name: letsencrypt-prod
+                      spec:
+                        acme:
+                          email: YOUR-EMAIL@example.com
+                          server: https://acme-v02.api.letsencrypt.org/directory
+                          privateKeySecretRef:
+                            name: letsencrypt-prod
+                          solvers:
+                            - http01:
+                                ingress:
+                                  ingressClassName: nginx
+                      '@
+
                       # APPLY CLUSTERISSUER YAML
 
-                      kubectl apply -f "$(Build.SourcesDirectory)/clusterissuer.yaml"
+                      Write-Host 'Applying Let's Encrypt ClusterIssuer...'
+
+                      $clusterIssuerYaml | kubectl apply -f -
 
                       if ($LASTEXITCODE -ne 0) {
                         throw 'ClusterIssuer creation failed'
@@ -423,7 +443,6 @@ stages:
 
                 - task: AzureCLI@2
                   displayName: Final AKS Verification
-
                   inputs:
                     azureSubscription: '$(azureServiceConnection)'
                     scriptType: 'pscore'
